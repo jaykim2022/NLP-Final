@@ -51,14 +51,25 @@ Does token misalignment between operands in integer addition predict errors in a
 (fill in after Phase 4)
 
 ## Findings so far
-(fill in as results arrive)
+- Phase 1/2 done (CPU, Mac). Dataset built: 200k train / 5k dev / 10k test / 5k lengen.
+- mis_default is nonzero for ~33% of all problems (134,000 of 200,000 train are 0; max 8). Mean mis: default 0.816, commas 0.25, spaced 0.0.
+- H1 viability OK. R2 of mis_default from cell means: (len_a,len_b)=0.474; +carry_count=0.476; +longest_chain=0.477. So ~52% of misalignment variance is NOT explained by length/carry structure. 82% of (len_a,len_b,carry_count) groups (n>=30) have >1 distinct mis_default. corr(mis_default, len_a+len_b)=0.595.
+- Carry variables add almost nothing to the R2, as expected (carries are independent of tokenization).
+- Pythia BPE chunks irregularly (not fixed 3-digit chunks): 123456789 -> '12345','6789'. Answers also chunk irregularly (' 123456801' -> 'Ġ12','345','68','01'). The misalignment score reflects Pythia's merges, not GPT-style 3-digit chunking. State this in the writeup.
+- Commas is only a PARTIAL alignment fix ('48,731' -> '48',',','7','31'). Relative to default: better for 31.9% of problems, same 61.4%, worse 6.7%. Spaced is the only fully aligned format (mis_spaced==0 everywhere).
+- mis_default is mechanically 0 when min(len_a,len_b)==1 (18.8% of problems). Regression uses categorical length controls.
+- Mean mis_default rises with length (about 0 for 2-digit operands, ~2.5 for 7-8 digit pairs).
+- analysis/h1_regression.py: first fake-label case (no effect) gave LR p=0.58, as expected. Second case and CV log loss crashed on a bug (see below), now fixed.
 
 ## Known issues / open questions
 - 410M checkpoints are ~5 GB each (weights + Adam). Watch Drive quota.
 - Risk: if mis_default is nearly a function of (len_a, len_b), H1 is under-identified. Check in Phase 2 and note the outcome here.
+- BUG FIXED in analysis/h1_regression.py: heldout_logloss had a parameter named `C`, which shadowed patsy's C() categorical function (TypeError: 'float' object is not callable). Fix: rename the parameter to `reg` and call LogisticRegression(C=reg, ...). Re-run the script to confirm the second fake case gives a small p and full < base log loss.
+- Environment: GCP setup not done yet. Code is environment-agnostic (project root = repo folder or $NLP_PROJECT; device auto-selects cuda/mps/cpu). Smoke test (`python src/run_all.py smoke`) is pending GPU access. The train.py device patches are untested.
+- Earlier note said mis_default was nonzero for "~39%"; the correct figure is ~33%.
 
 ## Session log
-- (date) Initial setup.
+- (Dec 8, 2026) Jay: tokenization checked, dataset built, viability.py run (H1 testable), h1_regression.py debugged on fake data (one bug found). Next: re-run h1_regression.py after the C fix; get GPU access; smoke test; Gyuri writes H2 grouped comparison, per-digit accuracy, error categorizer on fake/smoke data.
 
 
 Code is environment-agnostic. Project root is the repo folder, or $NLP_PROJECT if set. Launch with python src/run_all.py {smoke|sweep|160m|410m}."
