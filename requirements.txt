@@ -1,0 +1,9 @@
+torch
+transformers
+accelerate
+pandas
+pyarrow
+numpy
+statsmodels
+scikit-learn
+matplotlib
