@@ -4,6 +4,11 @@ from transformers import AutoTokenizer, AutoModelForCausalLM
 from common import *
 import contextlib
 
+def set_mode(model, training):
+    # Call torch's plain Module.train, skipping transformers' override,
+    # which triggers a Hugging Face "kernels" lookup (429 rate limits).
+    torch.nn.Module.train(model, training)
+
 DEFAULT_CFG = {
     '160m': dict(lr=1e-4, bs=128, epochs=3, wd=0.0, warmup=100, eval_every=500, patience=4, dev_n=1000, max_train=None, max_eval=None),
     '410m': dict(lr=5e-5, bs=128, epochs=3, wd=0.0, warmup=100, eval_every=1000, patience=4, dev_n=1000, max_train=None, max_eval=None),
@@ -49,7 +54,7 @@ def collate_train(P, A, idx, eos, device):
 
 @torch.no_grad()
 def generate_answers(model, tok, P, bs=256, max_new=12):
-    model.eval(); eos = tok.eos_token_id; dev = next(model.parameters()).device
+    set_mode(model, False); eos = tok.eos_token_id; dev = next(model.parameters()).device
     order = np.argsort([len(p) for p in P]); res = [None] * len(P)
     for i in range(0, len(P), bs):
         idx = order[i:i + bs]; L = max(len(P[j]) for j in idx)
@@ -97,6 +102,10 @@ def run_one(model_key, fmt, seed, tag='', **overrides):
     tr = df[df.split == 'train']
     if cfg['max_train']: tr = tr.iloc[:cfg['max_train']]
     dev, te, lg = [cap(df[df.split == s]) for s in ('dev', 'test', 'lengen')]
+    if cfg.get('max_len'):
+        m = cfg['max_len']
+        tr = tr[(tr.len_a <= m) & (tr.len_b <= m)]
+        dev = dev[(dev.len_a <= m) & (dev.len_b <= m)]
 
     tok = get_tok(); eos = tok.eos_token_id
     P, A = encode_prompts(tok, tr, fmt), encode_answers(tok, tr)
@@ -115,7 +124,7 @@ def run_one(model_key, fmt, seed, tag='', **overrides):
             print(f"[resume] {run_id} from step {state['step']}/{total}")
         except Exception as e:
             print(f'[warn] could not load checkpoint ({e}); starting from scratch')
-
+    set_mode(model, True)
     perm_ep, perm = -1, None
     while state['step'] < total and not state['stopped']:
         ep, off = divmod(state['step'], spe)
@@ -123,7 +132,6 @@ def run_one(model_key, fmt, seed, tag='', **overrides):
             perm = np.random.RandomState(seed * 1000 + ep).permutation(len(tr)); perm_ep = ep
         idx = perm[off * cfg['bs']:(off + 1) * cfg['bs']]
         for g in opt.param_groups: g['lr'] = lr_at(state['step'], total, cfg)
-        model.train()
         ids, att, lab = collate_train(P, A, idx, eos, device)
         with amp_ctx(device):
             loss = model(input_ids=ids, attention_mask=att, labels=lab).loss
@@ -134,6 +142,7 @@ def run_one(model_key, fmt, seed, tag='', **overrides):
 
         if state['step'] % cfg['eval_every'] == 0 or state['step'] == total:
             _, corr = evaluate(model, tok, dev.iloc[:cfg['dev_n']], fmt)
+            set_mode(model, True)
             acc = float(corr.mean())
             state['history'].append(dict(step=state['step'], loss=float(loss), dev_acc=acc))
             if acc > state['best_dev']:
