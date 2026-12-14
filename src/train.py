@@ -10,23 +10,32 @@ def set_mode(model, training):
     torch.nn.Module.train(model, training)
 
 DEFAULT_CFG = {
-    '160m': dict(lr=1e-4, bs=128, epochs=3, wd=0.0, warmup=100, eval_every=500, patience=4, dev_n=1000, max_train=None, max_eval=None),
-    '410m': dict(lr=5e-5, bs=128, epochs=3, wd=0.0, warmup=100, eval_every=1000, patience=4, dev_n=1000, max_train=None, max_eval=None),
+    '160m': dict(lr=1e-4, bs=128, epochs=40, wd=0.0, warmup=100, eval_every=500, patience=10, dev_n=1000, max_train=20000, max_eval=None, ans='revspaced'),
+    '410m': dict(lr=5e-5, bs=128, epochs=8, wd=0.0, warmup=100, eval_every=1000, patience=8, dev_n=1000, max_train=None, max_eval=None, ans='revspaced'),
 }
-
 
 def get_tok():
     tok = AutoTokenizer.from_pretrained(MODELS['160m'])   # same tokenizer for both sizes
     tok.pad_token = tok.eos_token
     return tok
 
+def ans_str(s, mode):
+    if mode == 'plain': return fmt_answer(s)
+    d = str(s)[::-1]
+    return ' ' + d if mode == 'rev' else ''.join(' ' + c for c in d)
+
+
+def parse_ans(txt, mode):
+    # undo the answer format so preds.parquet always stores the normal sum
+    if mode == 'plain': return txt
+    return txt.replace(' ', '')[::-1]
 
 def encode_prompts(tok, df, fmt):
     return tok([fmt_input(a, b, fmt) for a, b in zip(df.a, df.b)], add_special_tokens=False)['input_ids']
 
 
-def encode_answers(tok, df):
-    return tok([fmt_answer(s) for s in df['sum']], add_special_tokens=False)['input_ids']
+def encode_answers(tok, df, mode='plain'):
+    return tok([ans_str(s, mode) for s in df['sum']], add_special_tokens=False)['input_ids']
 
 
 def get_device():
@@ -70,8 +79,8 @@ def generate_answers(model, tok, P, bs=256, max_new=12):
     return res
 
 
-def evaluate(model, tok, df, fmt, bs=256):
-    preds = generate_answers(model, tok, encode_prompts(tok, df, fmt), bs=bs)
+def evaluate(model, tok, df, fmt, ans='plain', bs=256):
+    preds = [parse_ans(p, ans) for p in generate_answers(model, tok, encode_prompts(tok, df, fmt), bs=bs)]
     gold = [str(s) for s in df['sum']]
     return preds, np.array([p == g for p, g in zip(preds, gold)])
 
@@ -90,6 +99,7 @@ def save_atomic(obj, path):
 
 def run_one(model_key, fmt, seed, tag='', **overrides):
     cfg = {**DEFAULT_CFG[model_key], **overrides}
+    cfg.setdefault('ans', 'plain')
     run_id = f'{model_key}_{fmt}_s{seed}' + (f'_{tag}' if tag else '')
     rd = f'{RUNS_DIR}/{run_id}'; os.makedirs(rd, exist_ok=True)
     if os.path.exists(f'{rd}/results.json'):
@@ -108,7 +118,7 @@ def run_one(model_key, fmt, seed, tag='', **overrides):
         dev = dev[(dev.len_a <= m) & (dev.len_b <= m)]
 
     tok = get_tok(); eos = tok.eos_token_id
-    P, A = encode_prompts(tok, tr, fmt), encode_answers(tok, tr)
+    P, A = encode_prompts(tok, tr, fmt), encode_answers(tok, tr, cfg['ans'])
     model = AutoModelForCausalLM.from_pretrained(MODELS[model_key], torch_dtype=torch.float32).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=cfg['lr'], weight_decay=cfg['wd'], betas=(0.9, 0.95))
     scaler = torch.amp.GradScaler('cuda', enabled=(device == 'cuda' and not torch.cuda.is_bf16_supported()))
@@ -141,7 +151,7 @@ def run_one(model_key, fmt, seed, tag='', **overrides):
         state['step'] += 1
 
         if state['step'] % cfg['eval_every'] == 0 or state['step'] == total:
-            _, corr = evaluate(model, tok, dev.iloc[:cfg['dev_n']], fmt)
+            __, corr = evaluate(model, tok, dev.iloc[:cfg['dev_n']], fmt, cfg['ans'])
             set_mode(model, True)
             acc = float(corr.mean())
             state['history'].append(dict(step=state['step'], loss=float(loss), dev_acc=acc))
@@ -164,7 +174,7 @@ def run_one(model_key, fmt, seed, tag='', **overrides):
     for ef in eval_fmts:                                       # ef != fmt => inference-time reformatting
         for name, d in (('dev', dev), ('test', te), ('lengen', lg)):
             if ef != fmt and name == 'dev': continue
-            preds, corr = evaluate(model, tok, d, ef)
+            preds, corr = evaluate(model, tok, d, ef, cfg['ans'])
             res[f'{name}_acc' if ef == fmt else f'{name}_acc_as_{ef}'] = float(corr.mean())
             recs.append(pd.DataFrame(dict(pid=d.pid.values, split=name, eval_fmt=ef, pred=preds, correct=corr)))
     pd.concat(recs).to_parquet(f'{rd}/preds.parquet')

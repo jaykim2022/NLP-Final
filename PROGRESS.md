@@ -1,14 +1,14 @@
 # PROGRESS.md — Token Alignment & Arithmetic Errors in Small LMs (COMS 4705)
 
-Last updated: Dec 11, 2026 (Jay, Windows desktop)
+Last updated: Dec 13, 2026 (Jay, Windows desktop)
 
 ## READ FIRST (instructions for any Claude picking this up)
-- Code lives in `src/` (common.py, data.py, train.py, run_all.py, check_tokenization.py, diag.py) and `analysis/` (viability.py, h1_regression.py). Read it before changing it; extend rather than rewrite.
-- A run is done iff `runs/<run_id>/results.json` exists. `train.run_one` skips done runs and resumes unfinished ones from `last.pt`. To change a config, use a NEW `tag` (otherwise the old results.json makes it skip).
+- Code lives in `src/` (common.py, data.py, train.py, run_all.py, check_tokenization.py, diag.py) and `analysis/` (viability.py, h1_regression.py, per_length.py). Read it before changing it; extend rather than rewrite.
+- A run is done iff `runs/<run_id>/results.json` exists. `train.run_one` skips done runs and resumes unfinished ones from `last.pt` (saved every `eval_every` steps). To change a config, use a NEW `tag` (otherwise the old results.json makes it skip).
 - NEVER call `model.train()` / `model.eval()` directly. Use `train.set_mode(model, True/False)`. The installed transformers makes a Hugging Face "kernels" API request on every call, which causes 429 rate-limit crashes (see Known issues).
 - Do not over-claim. Several earlier statements in this project were wrong and had to be corrected (see "Corrections"). Verify with data before concluding.
-- After any task: tick the checklist, update Findings, add a Session log line. Do not edit between the RUNS_TABLE markers.
-- User constraints: wants all code shown in the chat (not separate files). Jay is near usage limits, so keep responses tight.
+- After any task: tick the checklist, update Findings, add a Session log line. Do not edit between the RUNS_TABLE markers (the table is regenerated automatically; it may be stale in a copy of this file).
+- User constraints: wants all code shown in the chat (not separate files). Wants explicit step-by-step instructions (exact file, location, command). Jay is near usage limits, so keep responses tight. Design changes do not need TA sign-off (TA said we're good).
 
 ## Research question
 Does token misalignment between operands in integer addition predict errors in a small pretrained LM (Pythia 160M/410M) beyond digit length and carry structure, and does input reformatting that improves alignment reduce errors?
@@ -18,20 +18,23 @@ Does token misalignment between operands in integer addition predict errors in a
 - Team: Jay = data, formatting, labeling, training. Gyuri = evaluation, regression, error analysis. Both write.
 
 ## Fixed design decisions
-- Input formats: default `48731 + 9205 =`; commas `48,731 + 9,205 =`; spaced `4 8 7 3 1 + 9 2 0 5 =`. Output always ` 57936` + EOS (plain digits, leading space). Loss on answer tokens only.
-- Data: operands 1-8 digits (independent lengths), half of problems carry-boosted; 200k train / 5k dev / 10k test / 5k lengen (9-10 digits). Disjoint by UNORDERED operand pair. Fixed seeds (pool seed 0, lengen seed 1).
+- Input formats: default `48731 + 9205 =`; commas `48,731 + 9,205 =`; spaced `4 8 7 3 1 + 9 2 0 5 =`.
+- ANSWER FORMAT (changed Dec 13): digits REVERSED, one token per digit, i.e. 57936 -> ` 6 3 9 7 5` + EOS (config `ans='revspaced'`; tokens 'Ġ6','Ġ3','Ġ9','Ġ7','Ġ5'). Held fixed across all three input formats and both model sizes, so H1/H2 are unaffected (misalignment is computed on input operands only). `parse_ans` undoes the reversal, so preds.parquet always stores the normal sum string and exact match compares to `str(sum)`. Loss on answer tokens only. This replaces the original plain ` 57936` answer, which learned too slowly (see Findings).
+- Data: operands 1-8 digits (independent lengths), half of problems carry-boosted; pool of 200k train / 5k dev / 10k test / 5k lengen (9-10 digits). Disjoint by UNORDERED operand pair. Fixed seeds (pool seed 0, lengen seed 1).
+- TRAINING SET SIZE (changed Dec 13): the grid trains on the FIRST 20,000 train rows (`max_train=20000`), same subset for every seed/format. Reason: with all 200k problems the 160M model reaches 0.996 test accuracy (~40 errors in 10k), which leaves too few errors for H1/H2 to be testable. Dev/test/lengen are unchanged. Disclose in the writeup that N was chosen to leave measurable error variance, and that it was picked after looking at seed-0 test accuracy.
+- Grid config (160m): lr 1e-4, bs 128, epochs 40, warmup 100, eval_every 500, patience 10, dev_n 1000, ans='revspaced', max_train=20000.
 - Misalignment score: for k in 1..min(len_a,len_b)-1 digits from the right, count k where exactly one operand has a token boundary after k digits (Pythia tokenizer, offset mapping). Columns: mis_default, mis_commas, mis_spaced.
 - Models: EleutherAI/pythia-160m, pythia-410m (same tokenizer). Seeds 0,1,2 (seed only controls data order; Pythia has no dropout, so CIs reflect order variance only; say so in the writeup). 18 runs planned.
 - Eval: greedy decoding, exact match. Default-format runs also evaluate test/lengen under the other two formats at the end (inference-time reformatting), saved in preds.parquet.
 - Same hyperparameters across formats within a model size.
 
 ## Environment
-- Current: Windows desktop, RTX 3060 12 GB, Python 3.12 venv (`.venv312`), CUDA build of torch, project at `C:\Users\jayhk\NLP-Final`. Earlier work (tokenization check, dataset, analysis scripts) was done on a Mac at `~/nlp_token_alignment`, then moved via GitHub.
-- GCP: NOT set up (skipped; instructions were given earlier: L4 VM, g2-standard-8). Colab: not used.
-- Project root = repo folder, or `$NLP_PROJECT` if set. `data/`, `runs/` are git-ignored; `data/problems.parquet` was REBUILT on the desktop (need to `mkdir data runs` first).
+- Current: Windows desktop, RTX 3060 12 GB, Python 3.12 venv (`.venv312`, now in .gitignore), CUDA build of torch, project at `C:\Users\jayhk\NLP-Final`, shell = CMD in VS Code. Earlier work (tokenization check, dataset, analysis scripts) was done on a Mac at `~/nlp_token_alignment`, then moved via GitHub.
+- GCP: NOT set up (skipped). Colab: not used.
+- Project root = repo folder, or `$NLP_PROJECT` if set. `data/`, `runs/` are git-ignored; `data/problems.parquet` was REBUILT on the desktop.
 - Device is auto-selected (cuda/mps/cpu) by `train.get_device()`. bf16 autocast works on the 3060.
-- Launch: `python src/run_all.py {smoke|sweep|160m|410m}`.
-- Speed: ~3.5 min per epoch of 200k problems on the 3060 for 160M (2 epochs = 3124 steps = 7-9 min). A 15-epoch run is about 55 min.
+- Launch: `python src/run_all.py {smoke|sweep|160m|410m}`. Safe to Ctrl+C and re-run: finished runs are skipped, the unfinished one resumes from `last.pt` (lose at most ~500 steps).
+- Speed: full 200k-problem run (8 epochs, revspaced) = 12,496 steps, 38.7 min. 20k-problem runs (40 epochs, ~6k steps) estimated ~20 min each.
 - 410M: fp32 weights + AdamW is ~7 GB before activations; tight in 12 GB (1.1 GB used by Windows). Options: smaller batch + grad accumulation, 8-bit optimizer, or a rented GPU. Decide after 160M works.
 - Hugging Face: user has an account (university email). Whether `hf auth login` was completed is unconfirmed. The set_mode patch is the real fix.
 
@@ -39,26 +42,29 @@ Does token misalignment between operands in integer addition predict errors in a
 - Device patches: `get_device()`, `amp_ctx(device)`, GradScaler only on cuda without bf16, `torch.load(..., map_location='cpu')`, conditional `empty_cache`.
 - `set_mode(model, training)` = `torch.nn.Module.train(model, training)`; used in `generate_answers`, once before the training loop, and after each `evaluate`.
 - `max_len` config option: filters train and dev to problems with len_a, len_b <= max_len (test/lengen stay unfiltered, so their accuracy is meaningless for these runs).
+- Answer-format support (Dec 13): `ans_str(s, mode)` and `parse_ans(txt, mode)` above `encode_prompts`; modes `plain` | `rev` | `revspaced`. `encode_answers(tok, df, mode)`, `evaluate(model, tok, df, fmt, ans='plain', bs=256)`; `run_one` does `cfg.setdefault('ans','plain')` and passes `cfg['ans']` to encode_answers and both evaluate calls.
+- DEFAULT_CFG['160m'] = the grid config above. DEFAULT_CFG['410m'] was NOT finalized: it was edited to epochs=8, patience=8, ans='revspaced', max_train=None. It needs revisiting once 160M results are in (likely max_train=20000 and longer epochs, to match 160M).
 - `torch_dtype=` in from_pretrained is deprecated (harmless); `dtype=` works (diag.py uses it).
-- DEFAULT_CFG for 160m: lr 1e-4 (chosen, see sweep), bs 128, epochs 3, warmup 100, eval_every 500, patience 4, dev_n 1000. NOT final: epochs/patience need to change after the undertraining issue is resolved.
+- Optional, not implemented: `make_extra_train` / `extra=True` (more unique training data); not needed now.
 
 ## Drive/disk layout
 - data/problems.parquet: pid, a, b, sum, split, len_a, len_b, carry_count, longest_chain, mis_default, mis_commas, mis_spaced
 - runs/<model>_<fmt>_s<seed>[_<tag>]/: last.pt (resume), best.pt, status.json, results.json (done marker), preds.parquet (pid, split, eval_fmt, pred, correct)
-- Test-only runs to EXCLUDE from analysis: smoke, smoke2, len3 (and sweep runs unless used for the LR record).
+- RENAMES (Dec 13): `runs/160m_default_s0` (full 200k data, test 0.996) was renamed to `160m_default_s0_full` (ceiling reference only). `runs/160m_default_s0_n20k` was renamed to `160m_default_s0` so the grid treats it as the done seed-0 default run. Its results.json cfg still shows max_train=20000.
+- Runs to EXCLUDE from H1/H2 analysis: smoke, smoke2, `*_len3*` (len3, len3long, len3rev, len3revsp), `*_lr*` (sweep; plain answer format), `160m_default_s0_full`.
 
 ## Checklist
 - [x] Phase 0: environment set up (desktop)
 - [x] Phase 1: tokenization verified
 - [x] Phase 2: dataset built; H1 viability OK
-- [x] Phase 3: smoke test + kill/resume verified; also a diagnostic (diag.py) ruled out generation/padding bugs
-- [~] Phase 4: LR sweep done (lr=1e-4 chosen) BUT GATE FAILED: model is undertrained (dev ~0.13). Cannot launch the grid yet.
-- [ ] Phase 4b: get the model to actually learn addition (see Next steps)
-- [ ] Phase 5: 160m runs (3 formats x 3 seeds)
-- [ ] Phase 6: 410m runs
+- [x] Phase 3: smoke test + kill/resume verified; diag.py ruled out generation/padding bugs
+- [x] Phase 4: LR sweep (lr=1e-4 chosen)
+- [x] Phase 4b: model learns addition: reversed one-token-per-digit answers fixed it (len3 dev 1.000; full data test 0.996). Training size set to 20k to leave error variance (seed-0 test 0.804).
+- [~] Phase 5: 160m runs (3 formats x 3 seeds): launched Dec 13 with `python src/run_all.py 160m`; default s0 done; about half of the remaining 8 finished at time of writing
+- [ ] Phase 6: 410m runs (config not finalized)
 - [ ] Phase 7: few-shot prompted Pythia baseline
 - [ ] Phase 8: H1 analysis on real preds (script exists, validated only on fake labels; re-run after the `reg` fix)
-- [ ] Phase 9: H2 analysis (not written)
+- [ ] Phase 9: H2 analysis (not written; H2(a) already known to collapse, see Findings)
 - [ ] Phase 10: error categorization (not written)
 - [ ] Phase 11: figures + writeup
 
@@ -88,53 +94,71 @@ Does token misalignment between operands in integer addition predict errors in a
 - Commas vs default: better for 31.9% of problems, same 61.4%, worse 6.7%.
 - Mean mis_default rises with length: ~0 for 2-digit operands, ~2.5 for 7-8 digit pairs.
 
-### Training (Phases 3-4)
+### Training with the plain answer format (Phases 3-4, before Dec 13)
 - Smoke tests pass; kill/resume verified (smoke2 resumed from step 80/117).
-- LR sweep (160m, default fmt, seed 0, 2 epochs = 3124 steps, 1000 dev problems):
+- LR sweep (160m, default fmt, seed 0, 2 epochs = 3124 steps, 1000 dev problems, PLAIN answers): lr 3e-5 -> dev 0.086; 1e-4 -> 0.130; 3e-4 -> 0.102. Differences within noise; lr is not the main factor. lr = 1e-4 chosen. lengen = 0.000 everywhere (expected: unseen lengths).
+- Gate failed with plain answers: dev 0.13, far below the ~0.5 needed. Diagnostic `src/diag.py` (200 short dev problems; generation bs=256 0.090, bs=1 0.080, teacher-forced 0.105) showed generation/padding/checkpoint loading are NOT broken; the model just hadn't learned addition.
+- Error pattern: right magnitude and leading digits but wrong lower digits/carries (117+292 -> 399 vs 409; 192+58 -> 260 vs 250), consistent with the left-to-right output order being hard.
 
-  | lr | best dev | test | time |
-  |---|---|---|---|
-  | 3e-5 | 0.086 | 0.070 | 9.0 min |
-  | 1e-4 | 0.130 | 0.117 | 7.1 min (resumed) |
-  | 3e-4 | 0.102 | 0.094 | 8.3 min |
+### Answer-format experiments (Dec 13; max_len=3 train/dev, 40 epochs = 5400 steps, lr 1e-4, seed 0, single run each)
+Dev exact match (1000 dev problems with len<=3):
 
-  Differences are within noise. Chosen lr = 1e-4. All runs were still improving at the end. lengen = 0.000 everywhere (expected: unseen lengths).
-- GATE FAILED: best dev 0.13, far below the ~0.5 needed before launching the 18-run grid (a format comparison on a model that hasn't learned addition mostly measures noise).
-- Per-length diagnostic (lr1e-4 run, test, by max operand length; the L=1 row was cut off in the paste): L2 0.100, L3 0.178, L4 0.163, L5 0.151, L6 0.119, L7 0.090, L8 0.082. Even 2-digit sums are only ~10% correct, which is anomalous (L2 is lower than L3).
-- Accuracy by mis_default (same run): 0 -> 0.188 (n=6075), 1 -> 0.013, 2 -> 0.003, >=3 -> 0.000. This is confounded with length (mis=0 is mostly short problems). It is NOT an H1 result.
-- Short-problem sanity run `len3` (max_len=3, 5 epochs = only 675 steps, ~17k problems): dev 0.077 (loss 1.48). Inconclusive because it was too short.
-- Diagnostic `src/diag.py` on the len3 checkpoint (200 short dev problems): checkpoint keys 0 missing / 0 unexpected; generation bs=256 = 0.090; generation bs=1 = 0.080; teacher-forced exact match = 0.105. All three agree, so left-padding/position IDs/generate are NOT broken and the checkpoint loads correctly. The model simply hasn't learned addition yet.
-- Error pattern: predictions have the right magnitude and often the right leading digits but wrong lower digits/carries (117+292 -> 399 vs 409; 192+58 -> 260 vs 250; 806+6 -> 810 vs 812; 326+13 -> 340 vs 339; 0+709 -> 709 correct). Consistent with early learning of left-to-right addition.
-- Hypotheses for slow learning: (1) plain left-to-right output requires predicting leading answer tokens before the carries are known (Lee et al. found reversed output far more learnable); (2) irregular answer tokenization adds a chunking burden; (3) too few steps/unique examples (200k x 2 epochs). Hypotheses 1 and 3 are untested.
+| answer mode | dev @ step 2000 | dev @ step 5400 | notes |
+|---|---|---|---|
+| plain (len3long) | 0.243 | 0.540 | still climbing at the end; curve recovered from results.json: 0.018 @500, 0.086 @1000, 0.104 @1500, 0.243 @2000, 0.320 @3000, 0.466 @4000, 0.528 @5000 |
+| rev | 0.264 | 0.935 (best 0.941) | |
+| revspaced | 0.843 | 1.000 (from step 4750) | learns much faster |
+
+- Reading: reversing the digits (carry order) is the large effect (0.54 -> 0.94); one token per digit adds the rest and speeds learning. Both hypotheses (left-to-right carry order; irregular answer chunking) look supported on this 3-digit setup, with a single seed. Plain is not ruled out as unlearnable: it was still improving.
+- The `test`/`lengen` numbers in these len3 runs are meaningless (those splits were not filtered to <=3 digits).
+- Dev is disjoint from train by operand pair, so dev 1.000 is generalization.
+
+### Full data and the 20k decision (Dec 13; default format, revspaced, seed 0)
+- Full 200k train, 8 epochs (12,496 steps, 38.7 min): best dev 0.998, test 0.996, lengen 0.001. Test accuracy by max length L: 2 1.000, 3 0.997, 4 1.000, 5 0.999, 6 0.997, 7 0.996, 8 0.990. By mis_default 0..4+: 0.998, 0.995, 0.991, 0.987, 0.995. ~40 errors in 10k: too few to analyze, so this became the "ceiling" run (`160m_default_s0_full`).
+- n20k run (20k train problems, 40 epochs, patience 10): test 0.804. By L: 2 1.000, 3 0.948, 4 0.935, 5 0.916, 6 0.839, 7 0.773, 8 0.638. By mis_default 0..4+: 0.897, 0.790, 0.652, 0.482, 0.463.
+- Accuracy by length (rows) x mis_default (cols 0..4+), n20k test:
+
+  | L | 0 | 1 | 2 | 3 | 4 |
+  |---|---|---|---|---|---|
+  | 2 | 1.00 | | | | |
+  | 3 | 0.95 | 0.94 | | | |
+  | 4 | 0.96 | 0.89 | 0.83 | | |
+  | 5 | 0.95 | 0.89 | 0.80 | 0.91 | |
+  | 6 | 0.90 | 0.83 | 0.71 | 0.62 | 0.67 |
+  | 7 | 0.88 | 0.75 | 0.65 | 0.55 | 0.56 |
+  | 8 | 0.80 | 0.63 | 0.49 | 0.32 | 0.39 |
+
+  Within a fixed length, accuracy falls as misalignment rises (e.g. L=8: 0.80 -> 0.32). This is encouraging but NOT an H1 result: carry_count and longest_chain are not controlled here.
+- H2(a) (default-trained model, full-data run, evaluated on other input formats with no retraining): test_acc_as_commas 0.103, test_acc_as_spaced 0.000 (lengen 0.0 for both). The model does not transfer across input formats; spaced is perfectly aligned yet scores 0, so this comparison cannot show an alignment benefit. Report as "no cross-format transfer"; H2(b) (fine-tuned per format) carries H2. (This was measured on the full-data run; check the same numbers for the n20k run in its results.json.)
 
 ## Corrections to earlier statements (for honesty and for the writeup)
-- An earlier progress update said mis_default is nonzero for ~33%; that was wrong. The 134000 zeros are over all 220000 problems (~39% nonzero). The check counts ("134000 zeros", corr 0.595) refer to the full dataframe report.
-- Early speed estimate (30-60 min per 160m run) was too pessimistic; measured is ~3.5 min/epoch.
+- An earlier progress update said mis_default is nonzero for ~33%; that was wrong. The 134000 zeros are over all 220000 problems (~39% nonzero).
+- Early speed estimate (30-60 min per 160m run) was too pessimistic; measured is ~3.5 min/epoch of 200k.
 - The sweep was first described as "undertrained, will be fixed by a higher LR". The sweep showed LR is not the main factor.
 - The len3 run (675 steps) was initially treated as a pass/fail test for the pipeline; it was too short to be conclusive.
+- The len3long result (dev 0.540) was missing from this file; the original logs were lost but the curve was recovered from results.json (above).
+- The training-set size (20k) was chosen to produce measurable error variance, after seeing seed-0 test accuracy. It is a design choice, not a neutral default.
 
 ## Known issues / open questions
-- BUG (fixed, verified): transformers' model.train()/eval() triggers an HF kernels lookup per call -> 429 rate limit after ~1000 steps. Fixed with set_mode; the sweep then completed. Fallbacks if it returns: `pip uninstall -y kernels`; `hf auth login`; HF_HUB_OFFLINE=1 (untested).
-- BUG (fixed on Mac, not re-verified): analysis/h1_regression.py had a parameter named `C` shadowing patsy's C(); renamed to `reg` (signature and `LogisticRegression(C=reg, ...)`). Need to re-run the script: the second fake case should give a small p and full log loss < base. (The first fake case, no effect, gave p=0.58 as expected.)
-- Dataset rebuilt on the desktop; match with the Mac's report is not explicitly confirmed (expect 134000 mis_default zeros, corr 0.595, 317 groups, 0.82).
-- Check that desktop edits to train.py, run_all.py, diag.py are committed and pushed.
-- Design decisions that may need mentor sign-off: reversed output digits (changes the "fixed output format" in the proposal, but is acceptable if held fixed across all three input formats); narrowing the operand range; curriculum.
-- 410M memory feasibility on 12 GB unresolved.
-- Gyuri's CPU-side work not started: H2 grouped comparison, per-digit accuracy, error categorizer, few-shot baseline script.
+- BUG (fixed, verified): transformers' model.train()/eval() triggers an HF kernels lookup per call -> 429 rate limit after ~1000 steps. Fixed with set_mode. Fallbacks if it returns: `pip uninstall -y kernels`; `hf auth login`; HF_HUB_OFFLINE=1 (untested).
+- BUG (fixed on Mac, not re-verified): analysis/h1_regression.py had a parameter named `C` shadowing patsy's C(); renamed to `reg`. Need to re-run the script: the second fake case should give a small p and full log loss < base. (The first fake case, no effect, gave p=0.58.)
+- Dataset rebuilt on the desktop; match with the Mac's report not explicitly confirmed (expect 134000 mis_default zeros, corr 0.595, 317 groups, 0.82).
+- Check that desktop edits to train.py, run_all.py, diag.py, analysis/per_length.py are committed and pushed.
+- 410M: DEFAULT_CFG not finalized (see train.py section); memory feasibility on 12 GB unresolved.
+- Exact-match errors are sparse at short lengths. Planned: add a continuous outcome (teacher-forced per-problem answer log-loss) as a secondary H1 check.
+- Seed only controls data order (no dropout), so seed CIs understate variance; the 20k subset is the same for all runs.
+- Gyuri's CPU-side work not started: H2(b) grouped comparison, per-digit accuracy, error categorizer, few-shot baseline script (can be debugged on existing preds.parquet files).
 
 ## NEXT STEPS (in order)
-1. Run the long short-problem test (~13 min), using a new tag:
-   `python -c "import sys; sys.path.insert(0,'src'); import train; train.run_one('160m','default',0,tag='len3long',lr=1e-4,epochs=40,max_len=3,patience=10)"`
-   Consider `eval_every=250` (there are only ~135 steps/epoch, so the default 500 gives few curve points). Watch the DEV curve (test/lengen are meaningless here).
-2. Decide using the dev curve:
-   - Climbs well above 0.5 (toward 0.9): the pipeline and setup can learn addition. The hard part is the 1-8 digit mix. Then try, in order: (a) many more epochs on the full mix, `epochs=15, patience=8` (~55 min), (b) fresh synthetic data each epoch (more unique problems, same step count), (c) a curriculum (raise max_len 3 -> 5 -> 8, using a new tag per stage and loading the previous stage's weights), (d) reversed output, held fixed across formats (ask the mentor first).
-   - Stays under ~0.3 after 40 epochs: plain-format addition is too slow in this setup. Raise reversed output with the TA immediately, and consider a higher/different LR or longer warmup only if cheap.
-3. Define the launch gate for the grid with the TA (suggestion: default-format 160m dev exact-match >= ~0.5 on the full 1-8 digit mix, or at least high enough on short lengths that format differences are measurable). Only then set final `epochs`/`patience` in DEFAULT_CFG and run `python src/run_all.py 160m` (9 runs, safe to re-run).
-4. Re-run `python analysis/h1_regression.py` to confirm the `reg` fix works.
-5. Once a decent default-format run exists, run the H1 regression on its real preds (`load_real(run_id)`), and write H2 grouped comparison, per-digit accuracy, error categorizer, and the few-shot baseline (all can be debugged on existing preds.parquet files).
-6. Decide on 410M after 160M results.
-
+1. Let the 160m grid finish: `python src/run_all.py 160m` (re-run the same command after any interruption). Do not edit `src/` while it runs. When done, paste the `[done]` lines.
+2. Run `python analysis\h1_regression.py` to confirm the `reg` fix (needs no GPU; fine to run during the grid).
+3. Send `analysis/h1_regression.py` and `analysis/viability.py` to Claude to wire the regression to real labels from `runs/160m_default_s0/preds.parquet` (later pooled over seeds/formats), and add the teacher-forced log-loss outcome.
+4. H2(b) grouped comparison: for default/commas/spaced fine-tuned models, accuracy grouped by mis_default on the same test problems (use rows of preds.parquet where eval_fmt equals the run's own format).
+5. Per-digit accuracy, error categorizer, few-shot baseline.
+6. Decide on 410M (set DEFAULT_CFG['410m'] to match 160m's max_train=20000 and epochs/patience; sort out memory) after 160M results.
+7. Figures + writeup. Mention: reversed one-token-per-digit answers (why), 20k training size (why), single-seed len3 experiments, tokenization is Pythia-specific, seed CIs reflect order variance only.
 
 ## Session log
 - (Dec 8, 2026) Jay (Mac): tokenization checked, dataset built, viability.py run (H1 testable), h1_regression.py debugged on fake data.
-- (Dec 11, 2026) Jay (desktop): moved to desktop via GitHub, fixed CUDA torch build, rebuilt data, smoke + kill/resume verified, found/fixed HF 429 (set_mode), LR sweep done (lr 1e-4), gate failed (dev 0.13). Per-length diagnostic, len3 sanity run (inconclusive), diag.py (pipeline verified, model undertrained). Next: len3long run and decision per NEXT STEPS.
+- (Dec 11, 2026) Jay (desktop): moved to desktop via GitHub, fixed CUDA torch build, rebuilt data, smoke + kill/resume verified, found/fixed HF 429 (set_mode), LR sweep done (lr 1e-4), gate failed (dev 0.13). Per-length diagnostic, len3 sanity run (inconclusive), diag.py (pipeline verified, model undertrained).
+- (Dec 13, 2026) Jay (desktop): added .venv312 to .gitignore. len3long (plain) reached dev 0.540. Added `ans` modes to train.py; len3 comparison: rev 0.935, revspaced 1.000. Set revspaced as default. Full-data run test 0.996 (too few errors) -> n20k run test 0.804 chosen; renamed run folders; set DEFAULT_CFG['160m'] (20k, 40 epochs, patience 10); launched `run_all.py 160m` (default s0 done, rest in progress). H2(a) collapse measured (commas 0.103, spaced 0.000). Next: finish grid, h1_regression re-run, wire analysis to real preds.
