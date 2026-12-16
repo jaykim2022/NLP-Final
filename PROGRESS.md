@@ -72,13 +72,29 @@ Does token misalignment between operands in integer addition predict errors in a
 <!-- RUNS_TABLE_START -->
 | run | status | step | best dev | test | lengen |
 |---|---|---|---|---|---|
+| 160m_commas_s0 | done | 6000 | 1.000 | 0.995 | 0.000 |
+| 160m_commas_s1 | done | 6000 | 0.997 | 0.998 | 0.000 |
+| 160m_commas_s2 | done | 5500 | 1.000 | 0.999 | 0.000 |
+| 160m_default_s0 | done | 6240 | 0.810 | 0.804 | 0.000 |
+| 160m_default_s0_full | done | 12000 | 0.998 | 0.996 | 0.001 |
 | 160m_default_s0_len3 | done | 675 | 0.077 | 0.004 | 0.000 |
 | 160m_default_s0_len3long | done | 5400 | 0.540 | 0.034 | 0.000 |
+| 160m_default_s0_len3rev | done | 5250 | 0.941 | 0.060 | 0.000 |
+| 160m_default_s0_len3revsp | done | 4750 | 1.000 | 0.066 | 0.000 |
 | 160m_default_s0_lr0.0001 | done | 3124 | 0.130 | 0.117 | 0.000 |
 | 160m_default_s0_lr0.0003 | done | 3000 | 0.102 | 0.094 | 0.000 |
 | 160m_default_s0_lr3e-05 | done | 3000 | 0.086 | 0.070 | 0.000 |
 | 160m_default_s0_smoke | done | 20 | 0.000 | 0.003 | 0.000 |
 | 160m_default_s0_smoke2 | done | 20 | 0.000 | 0.003 | 0.000 |
+| 160m_default_s1 | done | 6000 | 0.770 | 0.765 | 0.001 |
+| 160m_default_s2 | done | 6000 | 0.802 | 0.803 | 0.001 |
+| 160m_spaced_s0 | done | 4500 | 1.000 | 1.000 | 0.000 |
+| 160m_spaced_s1 | done | 4000 | 1.000 | 0.999 | 0.000 |
+| 160m_spaced_s2 | done | 5000 | 1.000 | 1.000 | 0.000 |
+| 410m_commas_s0 | done | 6000 | 1.000 | 1.000 | 0.000 |
+| 410m_default_s0 | done | 6000 | 0.938 | 0.929 | 0.000 |
+| 410m_default_s0_smoke | done | 50 | 0.000 | 0.000 | 0.000 |
+| 410m_spaced_s0 | done | 4500 | 1.000 | 1.000 | 0.000 |
 <!-- RUNS_TABLE_END -->
 
 ## Findings so far

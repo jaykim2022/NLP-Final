@@ -11,7 +11,7 @@ def set_mode(model, training):
 
 DEFAULT_CFG = {
     '160m': dict(lr=1e-4, bs=128, epochs=40, wd=0.0, warmup=100, eval_every=500, patience=10, dev_n=1000, max_train=20000, max_eval=None, ans='revspaced'),
-    '410m': dict(lr=5e-5, bs=128, epochs=8, wd=0.0, warmup=100, eval_every=1000, patience=8, dev_n=1000, max_train=None, max_eval=None, ans='revspaced'),
+    '410m': dict(lr=5e-5, bs=128, epochs=40, wd=0.0, warmup=100, eval_every=500, patience=10, dev_n=1000, max_train=20000, max_eval=None, ans='revspaced'),
 }
 
 def get_tok():
@@ -165,8 +165,7 @@ def run_one(model_key, fmt, seed, tag='', **overrides):
             atomic_json(dict(step=state['step'], total=total, best_dev=state['best_dev'], cfg=cfg), f'{rd}/status.json')
             try: update_progress_md()
             except Exception as e: print('[warn] progress md:', e)
-            print(f"{run_id} step {state['step']}/{total} loss {float(loss):.4f} dev {acc:.3f} best {state['best_dev']:.3f}")
-
+            print(f"{run_id} step {state['step']}/{total} loss {float(loss):.4f} dev {acc:.3f} best {state['best_dev']:.3f} ({(time.time() - t0) / 60:.1f} min)")
     # ---- final evaluation with best weights ----
     model.load_state_dict(torch.load(f'{rd}/best.pt', map_location='cpu'), strict=False)
     res, recs = {}, []

@@ -75,11 +75,3 @@ if __name__ == '__main__':
     print('\n-- pooled over 3 seeds, cluster-robust SE by problem')
     show('main', pooled_row(alld, MAIN))
     show('rich', pooled_row(alld, RICH))
-
-    print('\nEXPLORATORY: commas models, predictor = mis_commas (few errors, low power)')
-    c = prep(pd.concat([h1.load_real(f'160m_commas_s{s}', eval_fmt='commas') for s in (0, 1, 2)], ignore_index=True))
-    print('errors:', int((1 - c.y).sum()), 'of', len(c))
-    try:
-        show('main', pooled_row(c, MAIN, 'mis_commas'))
-    except Exception as e:
-        print('fit failed (too few errors / separation):', e)
