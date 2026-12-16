@@ -1,14 +1,19 @@
 # PROGRESS.md — Token Alignment & Arithmetic Errors in Small LMs (COMS 4705)
 
-Last updated: Dec 13, 2026 (Jay, Windows desktop)
+Last updated: Dec 15, 2026
 
-## READ FIRST (instructions for any Claude picking this up)
+## READ FIRST
 - Code lives in `src/` (common.py, data.py, train.py, run_all.py, check_tokenization.py, diag.py) and `analysis/` (viability.py, h1_regression.py, per_length.py). Read it before changing it; extend rather than rewrite.
 - A run is done iff `runs/<run_id>/results.json` exists. `train.run_one` skips done runs and resumes unfinished ones from `last.pt` (saved every `eval_every` steps). To change a config, use a NEW `tag` (otherwise the old results.json makes it skip).
 - NEVER call `model.train()` / `model.eval()` directly. Use `train.set_mode(model, True/False)`. The installed transformers makes a Hugging Face "kernels" API request on every call, which causes 429 rate-limit crashes (see Known issues).
 - Do not over-claim. Several earlier statements in this project were wrong and had to be corrected (see "Corrections"). Verify with data before concluding.
 - After any task: tick the checklist, update Findings, add a Session log line. Do not edit between the RUNS_TABLE markers (the table is regenerated automatically; it may be stale in a copy of this file).
 - User constraints: wants all code shown in the chat (not separate files). Wants explicit step-by-step instructions (exact file, location, command). Jay is near usage limits, so keep responses tight. Design changes do not need TA sign-off (TA said we're good).
+
+## STATUS SUMMARY (Dec 15, 2026)
+- All planned experiments and analyses are DONE: 160M grid (9 runs), 410M seed 0 (3 runs), H1 (3 seeds + robustness + 410M), H2(a) and H2(b), error profile, few-shot baseline. No more training is required.
+- Remaining: (1) eyeball a few few-shot predictions, (2) figures (analysis/figures.py -> figures/), (3) writeup (the bulk), (4) optional: 410M default seeds 1 and 2 (~100 min GPU) to make the size claim 3-seed; digit-level boundary analysis.
+- Headline results for the writeup: (a) format effect: 160M default 0.791 +- 0.022, commas 0.997, spaced 1.000; 410M default 0.929, commas/spaced 1.000. (b) H1: negative misalignment coefficient in 3/3 seeds (-0.11 to -0.31), survives len_a x len_b interaction and token count (shrinks 11-36%), small log-loss gain; 410M -0.091. (c) H2(b): the default-vs-reformatted gap grows with misalignment but is also present at mis=0, so alignment is not isolated. (d) H2(a): no cross-format transfer. (e) Errors are digit slips, carry-heavy. (f) Few-shot untuned Pythia is at the floor.
 
 ## Research question
 Does token misalignment between operands in integer addition predict errors in a small pretrained LM (Pythia 160M/410M) beyond digit length and carry structure, and does input reformatting that improves alignment reduce errors?
@@ -43,7 +48,7 @@ Does token misalignment between operands in integer addition predict errors in a
 - `set_mode(model, training)` = `torch.nn.Module.train(model, training)`; used in `generate_answers`, once before the training loop, and after each `evaluate`.
 - `max_len` config option: filters train and dev to problems with len_a, len_b <= max_len (test/lengen stay unfiltered, so their accuracy is meaningless for these runs).
 - Answer-format support (Dec 13): `ans_str(s, mode)` and `parse_ans(txt, mode)` above `encode_prompts`; modes `plain` | `rev` | `revspaced`. `encode_answers(tok, df, mode)`, `evaluate(model, tok, df, fmt, ans='plain', bs=256)`; `run_one` does `cfg.setdefault('ans','plain')` and passes `cfg['ans']` to encode_answers and both evaluate calls.
-- DEFAULT_CFG['160m'] = the grid config above. DEFAULT_CFG['410m'] was NOT finalized: it was edited to epochs=8, patience=8, ans='revspaced', max_train=None. It needs revisiting once 160M results are in (likely max_train=20000 and longer epochs, to match 160M).
+- DEFAULT_CFG['160m'] = the grid config above. DEFAULT_CFG['410m'] = lr 5e-5 (untuned), bs 128, epochs 40, warmup 100, eval_every 500, patience 10, max_train 20000, ans='revspaced' (matches 160M except lr). The eval print in run_one now also shows elapsed minutes.
 - `torch_dtype=` in from_pretrained is deprecated (harmless); `dtype=` works (diag.py uses it).
 - Optional, not implemented: `make_extra_train` / `extra=True` (more unique training data); not needed now.
 
@@ -60,41 +65,25 @@ Does token misalignment between operands in integer addition predict errors in a
 - [x] Phase 3: smoke test + kill/resume verified; diag.py ruled out generation/padding bugs
 - [x] Phase 4: LR sweep (lr=1e-4 chosen)
 - [x] Phase 4b: model learns addition: reversed one-token-per-digit answers fixed it (len3 dev 1.000; full data test 0.996). Training size set to 20k to leave error variance (seed-0 test 0.804).
-- [~] Phase 5: 160m runs (3 formats x 3 seeds): launched Dec 13 with `python src/run_all.py 160m`; default s0 done; about half of the remaining 8 finished at time of writing
-- [ ] Phase 6: 410m runs (config not finalized)
-- [ ] Phase 7: few-shot prompted Pythia baseline
-- [ ] Phase 8: H1 analysis on real preds (script exists, validated only on fake labels; re-run after the `reg` fix)
-- [ ] Phase 9: H2 analysis (not written; H2(a) already known to collapse, see Findings)
-- [ ] Phase 10: error categorization (not written)
+- [x] Phase 5: 160m runs (3 formats x 3 seeds) done Dec 14 (all 9 hit the 6240-step cap)
+- [x] Phase 6: 410m runs done (seed 0 only): default 0.929, spaced 1.000, commas 1.000; bs=128 fits in 12 GB; 50.7 / 59.1 / 56.5 min
+- [x] Phase 7: few-shot baseline (analysis/fewshot.py, 410m, 8-shot, first 5000 test problems): at the floor (default 0.012, commas 0.000, spaced 0.000); eyeball a few predictions to rule out a parsing artifact before writing it up
+- [x] Phase 8: H1 on real preds: analysis/h1_real.py (3/3 seeds significant) and analysis/h1_robust.py (survives len_a x len_b interaction and token count); 410M seed 0 coef -0.091
+- [x] Phase 9: H2(b) grouped comparison (analysis/h2b.py) and H2(a) collapse done; writeup pending
+- [x] Phase 10: error categorization (analysis/errors.py, 160m default); optional digit-level boundary analysis not done
 - [ ] Phase 11: figures + writeup
 
 ## Runs (auto-generated)
 <!-- RUNS_TABLE_START -->
 | run | status | step | best dev | test | lengen |
 |---|---|---|---|---|---|
-| 160m_commas_s0 | done | 6000 | 1.000 | 0.995 | 0.000 |
-| 160m_commas_s1 | done | 6000 | 0.997 | 0.998 | 0.000 |
-| 160m_commas_s2 | done | 5500 | 1.000 | 0.999 | 0.000 |
-| 160m_default_s0 | done | 6240 | 0.810 | 0.804 | 0.000 |
-| 160m_default_s0_full | done | 12000 | 0.998 | 0.996 | 0.001 |
 | 160m_default_s0_len3 | done | 675 | 0.077 | 0.004 | 0.000 |
 | 160m_default_s0_len3long | done | 5400 | 0.540 | 0.034 | 0.000 |
-| 160m_default_s0_len3rev | done | 5250 | 0.941 | 0.060 | 0.000 |
-| 160m_default_s0_len3revsp | done | 4750 | 1.000 | 0.066 | 0.000 |
 | 160m_default_s0_lr0.0001 | done | 3124 | 0.130 | 0.117 | 0.000 |
 | 160m_default_s0_lr0.0003 | done | 3000 | 0.102 | 0.094 | 0.000 |
 | 160m_default_s0_lr3e-05 | done | 3000 | 0.086 | 0.070 | 0.000 |
 | 160m_default_s0_smoke | done | 20 | 0.000 | 0.003 | 0.000 |
 | 160m_default_s0_smoke2 | done | 20 | 0.000 | 0.003 | 0.000 |
-| 160m_default_s1 | done | 6000 | 0.770 | 0.765 | 0.001 |
-| 160m_default_s2 | done | 6000 | 0.802 | 0.803 | 0.001 |
-| 160m_spaced_s0 | done | 4500 | 1.000 | 1.000 | 0.000 |
-| 160m_spaced_s1 | done | 4000 | 1.000 | 0.999 | 0.000 |
-| 160m_spaced_s2 | done | 5000 | 1.000 | 1.000 | 0.000 |
-| 410m_commas_s0 | done | 6000 | 1.000 | 1.000 | 0.000 |
-| 410m_default_s0 | done | 6000 | 0.938 | 0.929 | 0.000 |
-| 410m_default_s0_smoke | done | 50 | 0.000 | 0.000 | 0.000 |
-| 410m_spaced_s0 | done | 4500 | 1.000 | 1.000 | 0.000 |
 <!-- RUNS_TABLE_END -->
 
 ## Findings so far
@@ -147,6 +136,82 @@ Dev exact match (1000 dev problems with len<=3):
   Within a fixed length, accuracy falls as misalignment rises (e.g. L=8: 0.80 -> 0.32). This is encouraging but NOT an H1 result: carry_count and longest_chain are not controlled here.
 - H2(a) (default-trained model, full-data run, evaluated on other input formats with no retraining): test_acc_as_commas 0.103, test_acc_as_spaced 0.000 (lengen 0.0 for both). The model does not transfer across input formats; spaced is perfectly aligned yet scores 0, so this comparison cannot show an alignment benefit. Report as "no cross-format transfer"; H2(b) (fine-tuned per format) carries H2. (This was measured on the full-data run; check the same numbers for the n20k run in its results.json.)
 
+### Grid results (Dec 14; 160M, 20k train problems, revspaced, 6240 steps each; 10k test problems)
+| format | test accuracy, mean +- sd over 3 seeds | per seed |
+|---|---|---|
+| default | 0.791 +- 0.022 | 0.804, 0.765, 0.803 |
+| commas | 0.997 +- 0.002 | 0.995, 0.998, 0.998 |
+| spaced | 1.000 +- 0.000 | 1.000, 0.999, 1.000 |
+
+- All 9 runs used the full 6240 steps (no early stop). Default s0 dev was still rising at the cap (0.795 @5500, 0.804 @6000, 0.810 @6240; LR is near its floor by then), so default is not converged. The gap is a sample-efficiency gap under a fixed budget (full-data default reached 0.996).
+- Error rate by mis_default (mean over seeds), default / commas / spaced: mis0 0.102/0.0018/0.0003; mis1 0.245/0.0035/0.000; mis2 0.376/0.0021/0.0007; mis3 0.548/0.0089/0.0011; mis4+ 0.615/0.0105/0.0018.
+- Length held fixed (error rate, default vs commas gap): L=8: gap 0.176 at mis0, 0.393 at mis1, 0.507 at mis2, 0.686 at mis3, 0.664 at mis4. L=4: 0.046, 0.131, 0.190 for mis0-2. So the gap grows with default misalignment.
+- BUT default also errs on mis=0 problems (about 5-18% at L>=3) while commas is ~0. The benefit of reformatting is therefore NOT limited to default-misaligned problems. mis=0 only means operand token boundaries line up (a number can still be one opaque multi-digit token); commas and spaced also move tokenization toward single digits, and spaced is fully digit-level. Alignment is not isolated. Phrase the claim as "reformatting reduces errors, more so as default misalignment rises", not "alignment causes errors".
+- Paired counts (default wrong & commas right 6240 vs reverse 48; spaced 6271 vs 7) restate the aggregate; not an independent test.
+- Commas/spaced have too few errors (85 / ~10 of 30,000) for an H1-style regression on their own mis score (complete separation). Do not run it.
+
+### H1 on default-format models (Dec 14; analysis/h1_real.py; outcome = exact-match correct, test split)
+Main controls: C(len_a)+C(len_b)+has1+carry_count+longest_chain (has1 = min operand length is 1, where mis is mechanically 0). Predictor: mis_default.
+
+| seed | test acc | coef (se) | odds ratio per unit mis | LR p | CV log loss base - full |
+|---|---|---|---|---|---|
+| 0 | 0.804 | -0.111 (0.026) | 0.895 | 1.7e-5 | 0.0009 |
+| 1 | 0.765 | -0.263 (0.026) | 0.769 | 4.5e-25 | 0.0052 |
+| 2 | 0.803 | -0.308 (0.026) | 0.735 | 2.2e-32 | 0.0070 |
+
+- Same results with categorical carry_count/longest_chain (coefs -0.108, -0.263, -0.307) and on the min-length>=2 subset (-0.110, -0.263, -0.309).
+- Pooled over seeds (cluster-robust SE by problem): coef -0.225 (se 0.019), OR 0.80. This SE treats the three models as one and ignores between-seed variance; the per-seed coefficients differ by ~3x (more than the within-seed SE). Report per-seed estimates and range; do not headline the pooled p-value.
+- Held-out log-loss gain is small (0.2-1.7% of base). Statistically detectable and same sign in 3/3 seeds, but modest.
+- Robustness to len_a x len_b interaction and total prompt token count: see 'H1 robustness' below.
+- Descriptive length x mis table (n20k seed 0) in the section above; it is not an H1 result by itself.
+
+### 410M (Dec 15; seed 0 only; 20k train, 6240-step budget, lr 5e-5, bs 128)
+| format | 410M test (1 seed) | 160M test (mean of 3 seeds) |
+|---|---|---|
+| default | 0.929 | 0.791 +- 0.022 |
+| commas | 1.000 | 0.997 |
+| spaced | 1.000 | 1.000 |
+
+- Run times 50.7 / 59.1 / 56.5 min (default / spaced / commas). lengen 0.000 for all (expected).
+- Default-vs-spaced gap shrinks from ~0.21 (160M) to ~0.07 (410M); default error ~21% -> ~7%. Answer to the stretch question: at this fixed budget the larger model needs reformatting less.
+- Caveats: single seed (no CI); lr differs from 160M and is untuned; same fixed budget so this is sample efficiency, not capacity; 410M default dev over the last evals: 0.889 @4000, 0.896, 0.920, 0.936, 0.938 @6000, 0.923 @6240 (near plateau, noisy on 1000 dev problems).
+
+### Error profile, 160M default, 3 seeds, test (Dec 15; analysis/errors.py)
+- 6277 errors: 6110 same-length (97.3%), 155 wrong length (2.5%), 12 non-numeric (0.2%). Errors are digit slips, not format breakdown.
+- Wrong digits per same-length error: 1 -> 3681 (60%), 2 -> 1665 (27%), 3 -> 574 (9%), 4 -> 149, 5 -> 30, 6 -> 11.
+- Digit error rate by position from the right (0 = units): pos0 0.0043, pos1 0.0318, pos2 0.0694, pos3 0.0798, pos6 0.0392, pos7 0.020, pos8 0.0 (positions 4-5 not shown in the paste). Units digit almost always right; errors peak around positions 2-3 and fall at high positions. Hypothesis (untested): at high positions often only one operand has a digit (copy + carry), which is easier.
+- Digit error rate by carry into the position: no carry 0.0378 (n=121,079), carry 0.077 (n=64,571). About 2x; descriptive only (position and carry are confounded).
+
+### H1 robustness (Dec 15; analysis/h1_robust.py; 160M default, test, per seed)
+Subset: problems with max length >=3, in (len_a, len_b) cells with >=10 correct and >=10 errors (39 cells, n ~6700 per seed). Cell selection uses outcome counts, but the `main` row on this subset matches the full-data fit.
+
+| seed | main | + len_a x len_b | + len x len + n tokens |
+|---|---|---|---|
+| 0 | -0.100 (0.026), p 1.1e-4 | -0.064 (0.027), p 0.018 | -0.080 (0.028), p 0.0038 |
+| 1 | -0.256 (0.026), p 1e-23 | -0.215 (0.027), p 5.5e-16 | -0.246 (0.028), p 5.6e-19 |
+| 2 | -0.298 (0.027), p 1.9e-30 | -0.264 (0.027), p 1e-22 | -0.295 (0.028), p 2.7e-26 |
+
+- Coefficient shrinks 11-36% with the interaction; adding token count brings it back to within 1-20% of the original. Negative with p < 0.02 in every row. Seed 0 is the weakest. H1 survives these confounds; effect partly overlaps with length-pair structure.
+- An earlier version of the script (all cells, no filter) diverged (separation); those numbers are invalid.
+
+### Size comparison, default format, test (Dec 15; analysis/size_compare.py)
+| mis_default | 160M error (3 seeds pooled) | 410M error (seed 0) | ratio |
+|---|---|---|---|
+| 0 | 0.1023 | 0.0286 | 3.6x |
+| 1 | 0.2445 | 0.0820 | 3.0x |
+| 2 | 0.3757 | 0.1349 | 2.8x |
+| 3 | 0.5482 | 0.2209 | 2.5x |
+| 4+ | 0.6149 | 0.2316 | 2.7x |
+
+- By max length L (160M -> 410M): L3 0.0655 -> 0.0034; L4 0.0763 -> 0.0134; L5 0.1023 -> 0.0305; L6 0.1785 -> 0.0490; L7 0.2479 -> 0.0807; L8 0.3654 -> 0.1495. Overall 0.2092 -> 0.0712.
+- Larger model reduces error 2.5-3.6x at every misalignment level, but the misalignment penalty persists: error at mis 4+ is 8.1x that at mis 0 for 410M vs 6.0x for 160M.
+- H1 on 410M default seed 0 (n=10000, acc 0.929): coef -0.091 (se 0.033), OR 0.913, p 0.006. Same sign and similar size to the 160M seeds; single seed.
+
+### Few-shot baseline (Dec 15; analysis/fewshot.py; Pythia-410M, untuned, 8 shots, plain-digit answers, first 5000 test problems)
+- Accuracy by format: default 0.012, commas 0.000, spaced 0.000. By max length (default): L2 0.000, L3 0.020, L4 0.018, L5 0.014, L6 0.016, L7 0.014, L8 0.003.
+- At the floor, so no H1 test is possible; the default mis=0 accuracy of 0.021 reflects short problems, not alignment. Role: shows the fine-tuned accuracies reflect learned addition.
+- TODO: print a few predictions to confirm this is not a parsing artifact.
+
 ## Corrections to earlier statements (for honesty and for the writeup)
 - An earlier progress update said mis_default is nonzero for ~33%; that was wrong. The 134000 zeros are over all 220000 problems (~39% nonzero).
 - Early speed estimate (30-60 min per 160m run) was too pessimistic; measured is ~3.5 min/epoch of 200k.
@@ -157,7 +222,10 @@ Dev exact match (1000 dev problems with len<=3):
 
 ## Known issues / open questions
 - BUG (fixed, verified): transformers' model.train()/eval() triggers an HF kernels lookup per call -> 429 rate limit after ~1000 steps. Fixed with set_mode. Fallbacks if it returns: `pip uninstall -y kernels`; `hf auth login`; HF_HUB_OFFLINE=1 (untested).
-- BUG (fixed on Mac, not re-verified): analysis/h1_regression.py had a parameter named `C` shadowing patsy's C(); renamed to `reg`. Need to re-run the script: the second fake case should give a small p and full log loss < base. (The first fake case, no effect, gave p=0.58.)
+- FIXED and verified (Dec 14): analysis/h1_regression.py `C` -> `reg` rename. Fake no-effect case p=0.58, log loss equal; fake-effect case p~0, full 0.570 < base 0.579. sklearn prints a harmless FutureWarning (`C` deprecated in favor of `alpha=1/C`); analysis/h1_real.py suppresses it. h1_regression.py's own main still prints it.
+- h1_real.py still contains an EXPLORATORY commas block that fails (separation); delete it (from the `print('\nEXPLORATORY...` line to the end).
+- Seed-to-seed variance of the H1 coefficient is large (-0.11 to -0.31); only 3 seeds, so between-model variance is poorly estimated.
+- Optional sensitivity check (not run): train one default seed much longer (e.g. epochs=80, new tag) to see whether the misalignment effect persists when errors shrink.
 - Dataset rebuilt on the desktop; match with the Mac's report not explicitly confirmed (expect 134000 mis_default zeros, corr 0.595, 317 groups, 0.82).
 - Check that desktop edits to train.py, run_all.py, diag.py, analysis/per_length.py are committed and pushed.
 - 410M: DEFAULT_CFG not finalized (see train.py section); memory feasibility on 12 GB unresolved.
@@ -165,16 +233,21 @@ Dev exact match (1000 dev problems with len<=3):
 - Seed only controls data order (no dropout), so seed CIs understate variance; the 20k subset is the same for all runs.
 - Gyuri's CPU-side work not started: H2(b) grouped comparison, per-digit accuracy, error categorizer, few-shot baseline script (can be debugged on existing preds.parquet files).
 
+- The first h1_robust.py run (full len_a x len_b interaction) failed numerically: coefficients ~1e13, negative LR statistics = separation in cells with (almost) no errors; those numbers are invalid and must not be reported. Script rewritten to keep only (len_a, len_b) cells with >=10 correct and >=10 errors and to flag non-converged rows. Re-run done Dec 15 (see 'H1 robustness').
+- Environment: a stray older `.venv` (no torch) exists; the project env is `.venv312` (CUDA torch). Use `.venv312` (check VS Code interpreter). If requirements.txt came from pip freeze, the torch line is a CUDA build (`+cuNNN`) and needs the PyTorch index URL on another machine.
+
 ## NEXT STEPS (in order)
-1. Let the 160m grid finish: `python src/run_all.py 160m` (re-run the same command after any interruption). Do not edit `src/` while it runs. When done, paste the `[done]` lines.
-2. Run `python analysis\h1_regression.py` to confirm the `reg` fix (needs no GPU; fine to run during the grid).
-3. Send `analysis/h1_regression.py` and `analysis/viability.py` to Claude to wire the regression to real labels from `runs/160m_default_s0/preds.parquet` (later pooled over seeds/formats), and add the teacher-forced log-loss outcome.
-4. H2(b) grouped comparison: for default/commas/spaced fine-tuned models, accuracy grouped by mis_default on the same test problems (use rows of preds.parquet where eval_fmt equals the run's own format).
-5. Per-digit accuracy, error categorizer, few-shot baseline.
-6. Decide on 410M (set DEFAULT_CFG['410m'] to match 160m's max_train=20000 and epochs/patience; sort out memory) after 160M results.
-7. Figures + writeup. Mention: reversed one-token-per-digit answers (why), 20k training size (why), single-seed len3 experiments, tokenization is Pythia-specific, seed CIs reflect order variance only.
+1. Print a few few-shot predictions (default format) to rule out a parsing artifact.
+2. `python analysis\figures.py` -> figures/fig1_accuracy_by_format.png, fig2_error_by_misalignment.png, fig3_h1_coefficients.png (Fig 3 numbers are hard-coded from the script outputs); check they look right.
+3. Optional (GPU, ~100 min): `python -c "import sys; sys.path.insert(0,'src'); import train; [train.run_one('410m','default',s) for s in (1,2)]"` to give the size comparison 3 seeds for default; then re-run size_compare.py with seeds (0,1,2) for 410m.
+4. Writeup. Structure: setup (task, Pythia tokenization is irregular, misalignment score, 3 formats, splits); design decisions with reasons (reversed one-token-per-digit answers with the len3 evidence; 20k training size chosen after seeing seed-0 test accuracy; fixed budget); results (format effect; H1 per-seed range, not pooled p; H2(b) with the mis=0 caveat; H2(a); 160M vs 410M; error profile; few-shot floor); limitations (seed variance = data order only; 410M single seed and untuned lr unless step 3 is run; default not fully converged at the cap; Pythia-specific tokenization; spaced confounds alignment with digit-level tokens).
+5. Optional: digit-level analysis of errors vs token boundaries (needs common.py's boundary code); teacher-forced log-loss outcome.
+6. Housekeeping: regenerate the runs table (`python -c "import sys; sys.path.insert(0,'src'); import common; common.update_progress_md()"`), commit analysis/, src/train.py, PROGRESS.md (not runs/, data/, figures/).
 
 ## Session log
 - (Dec 8, 2026) Jay (Mac): tokenization checked, dataset built, viability.py run (H1 testable), h1_regression.py debugged on fake data.
 - (Dec 11, 2026) Jay (desktop): moved to desktop via GitHub, fixed CUDA torch build, rebuilt data, smoke + kill/resume verified, found/fixed HF 429 (set_mode), LR sweep done (lr 1e-4), gate failed (dev 0.13). Per-length diagnostic, len3 sanity run (inconclusive), diag.py (pipeline verified, model undertrained).
 - (Dec 13, 2026) Jay (desktop): added .venv312 to .gitignore. len3long (plain) reached dev 0.540. Added `ans` modes to train.py; len3 comparison: rev 0.935, revspaced 1.000. Set revspaced as default. Full-data run test 0.996 (too few errors) -> n20k run test 0.804 chosen; renamed run folders; set DEFAULT_CFG['160m'] (20k, 40 epochs, patience 10); launched `run_all.py 160m` (default s0 done, rest in progress). H2(a) collapse measured (commas 0.103, spaced 0.000). Next: finish grid, h1_regression re-run, wire analysis to real preds.
+- (Dec 14, 2026) Jay (desktop): 160m grid finished (default 0.791+-0.022, commas 0.997, spaced 1.000). reg fix verified. H1 (h1_real.py): negative mis coefficient in 3/3 seeds, magnitude varies 3x, small log-loss gain. H2(b) (h2b.py): large gap, grows with mis but also present at mis=0. Next: h1_robust.py, 410M smoke test + seed-0 runs, errors.py.
+- (Dec 15, 2026) Jay (desktop): h1_robust first version failed (separation); fixed script. 410M seed-0 runs done (default 0.929, spaced 1.000, commas 1.000). errors.py run on 160m default (97% same-length digit slips; carry-receiving positions ~2x error). Next: h1_robust re-run, 410M convergence check, size_compare.py, fewshot.py, figures + writeup.
+- (Dec 15, 2026, later) Jay (desktop): h1_robust (fixed) shows H1 survives len x len interaction and token count; 410M default dev near plateau; size_compare: error falls 2.5-3.6x at every mis level, penalty persists, 410M H1 coef -0.091; few-shot baseline at floor (default 0.012). All experiments done; remaining: few-shot sanity check, figures, writeup (optional: 410M default seeds 1-2).
